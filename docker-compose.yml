@@ -1,0 +1,50 @@
+# Сторож сервисов техподдержки.
+# Отдельный стек Portainer (имя: wb-support-checker), ни к одному боту не привязан.
+#
+# Наружу ничего не открывает и не слушает: сообщения уходят исходящим запросом в Telegram.
+# Это осознанный выбор — на хосте наружу не открыт ни один порт, и веб-интерфейс
+# любого монитора был бы недоступен.
+#
+# Хост общий с продом и небольшой (2 CPU / 4.1 ГБ), поэтому стоят лимиты памяти.
+
+services:
+  # Доступ к Docker API только на чтение контейнеров.
+  # Пробрасывать /var/run/docker.sock прямо в сторожа нельзя: доступ к сокету — это
+  # фактически root на хосте, а флаг :ro на нём ничего не ограничивает (он про файл, не про API).
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.1.2
+    container_name: wb-support-checker-socket-proxy
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"     # разрешён только просмотр контейнеров
+      IMAGES: "0"
+      NETWORKS: "0"
+      VOLUMES: "0"
+      EXEC: "0"
+      POST: "0"           # никаких изменяющих запросов
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    mem_limit: 64m
+
+  watchdog:
+    build: .
+    pull_policy: build    # образ собирается на месте (без image: — иначе pull access denied)
+    container_name: wb-support-checker-watchdog
+    restart: unless-stopped
+    environment:
+      TG_BOT_TOKEN: ${TG_BOT_TOKEN:?токен бота уведомлений — задать в переменных стека}
+      TG_CHAT_ID: ${TG_CHAT_ID:?chat_id чата, куда писать}
+      WATCH_STACKS: ${WATCH_STACKS:-wb-support-autoassign,tg-spam-wirenboard-chat,tg-antispam-update_ch}
+      DOCKER_API: http://socket-proxy:2375
+      INTERVAL_SECONDS: "60"
+      HEARTBEAT_AT: "09:00"   # МСК, суточная сводка — подтверждение, что сторож жив
+      TZ_MSK: Europe/Moscow
+      STATE_FILE: /data/state.json
+    volumes:
+      - checker-data:/data   # запомненные состояния: после редеплоя не сыплет заново
+    mem_limit: 96m
+    depends_on:
+      - socket-proxy
+
+volumes:
+  checker-data:
