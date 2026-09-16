@@ -19,7 +19,9 @@ const DOCKER_API = process.env.DOCKER_API ?? 'http://socket-proxy:2375';
 const INTERVAL = Number(process.env.INTERVAL_SECONDS ?? 60) * 1000;
 const STATE_FILE = process.env.STATE_FILE ?? '/data/state.json';
 const TZ = process.env.TZ_MSK ?? 'Europe/Moscow';
-const HEARTBEAT_AT = process.env.HEARTBEAT_AT ?? '09:00';    // МСК, сводка раз в сутки
+// Сводка раз в сутки, "ЧЧ:ММ" МСК. Пусто (по умолчанию) — выключена: сторож пишет
+// только когда что-то случилось. Включать, если нужна страховка «а жив ли сам сторож».
+const HEARTBEAT_AT = process.env.HEARTBEAT_AT ?? '';
 const RESTART_WINDOW_MIN = Number(process.env.RESTART_WINDOW_MIN ?? 15);
 const WATCH = (process.env.WATCH_STACKS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -127,20 +129,32 @@ async function tick() {
     }
   }
 
-  // Суточная сводка: подтверждает, что сторож жив.
-  const t = nowMsk();
-  const today = t.toISOString().slice(0, 10);
-  const [hh, mm] = HEARTBEAT_AT.split(':').map(Number);
-  if (state.heartbeat !== today && (t.getHours() > hh || (t.getHours() === hh && t.getMinutes() >= mm))) {
-    state.heartbeat = today;
-    const lines = list.map((c) => `${icon[c.state] ?? '❔'} ${c.name} — ${c.state}`).join('\n');
-    await tg(`Сводка за сутки:\n${lines}`);
+  // Суточная сводка — только если её явно включили.
+  if (HEARTBEAT_AT) {
+    const t = nowMsk();
+    const today = t.toISOString().slice(0, 10);
+    const [hh, mm] = HEARTBEAT_AT.split(':').map(Number);
+    if (state.heartbeat !== today && (t.getHours() > hh || (t.getHours() === hh && t.getMinutes() >= mm))) {
+      state.heartbeat = today;
+      const lines = list.map((c) => `${icon[c.state] ?? '❔'} ${c.name} — ${c.state}`).join('\n');
+      await tg(`Сводка за сутки:\n${lines}`);
+    }
   }
 
   saveState(state);
 }
 
-log(`сторож запущен: стеки ${WATCH.join(', ')}, опрос раз в ${INTERVAL / 1000} с, сводка в ${HEARTBEAT_AT} ${TZ}`);
-await tg(`✅ Сторож запущен, слежу за стеками: ${WATCH.join(', ')}`);
+log(`сторож запущен: стеки ${WATCH.join(', ')}, опрос раз в ${INTERVAL / 1000} с, ` +
+  `сводка ${HEARTBEAT_AT ? `в ${HEARTBEAT_AT} ${TZ}` : 'выключена'}`);
+
+// Стартовое сообщение — подтверждение деплоя, другого способа его проверить нет.
+// Но если в цикл перезапуска попадёт сам сторож, оно превратится в спам, поэтому шлём
+// не чаще раза в 10 минут.
+const sinceLastStart = Date.now() - (state.lastStart ?? 0);
+state.lastStart = Date.now();
+saveState(state);
+if (sinceLastStart > 10 * 60 * 1000) await tg(`✅ Сторож запущен, слежу за стеками: ${WATCH.join(', ')}`);
+else log('предыдущий запуск был меньше 10 минут назад — стартовое сообщение не шлю');
+
 await tick();
 setInterval(tick, INTERVAL);

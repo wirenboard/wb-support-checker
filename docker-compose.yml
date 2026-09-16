@@ -37,7 +37,10 @@ services:
       WATCH_STACKS: ${WATCH_STACKS:-wb-support-autoassign,tg-spam-wirenboard-chat,tg-antispam-update_ch}
       DOCKER_API: http://socket-proxy:2375
       INTERVAL_SECONDS: "60"
-      HEARTBEAT_AT: "09:00"   # МСК, суточная сводка — подтверждение, что сторож жив
+      # Суточная сводка выключена: сторож пишет только когда что-то случилось.
+      # Включить — задать "09:00" (МСК). Тогда раз в сутки приходит подтверждение,
+      # что жив сам сторож: не пришло утром — умер он, а не «всё хорошо».
+      HEARTBEAT_AT: ${HEARTBEAT_AT:-}
       TZ_MSK: Europe/Moscow
       STATE_FILE: /data/state.json
     volumes:
